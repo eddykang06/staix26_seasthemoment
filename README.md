@@ -1,73 +1,69 @@
 # STAI-X Challenge 2026: MoE Pipeline + XGBoost Expert
 
-## Objective
+A Mixture-of-Experts forecasting pipeline submitted to the [2026 STAI-X Challenge](https://statsupai.org/STAIX2026/challenge.html), hosted by the Harvard Departments of Statistics and Biostatistics. The task is to predict `rate_per_10000_ed_visits`, the suspected nonfatal overdose emergency department (ED) visit rate per 10,000 total ED visits, for held-out rows across 6 time periods × 51 jurisdictions × 3 drug categories. The data combines tabular, text and image inputs from a real public health dataset. The metric is block-averaged MAE across `all_drugs`, `all_opioids` and `all_stimulants`.
 
-This repository contains a Mixture-of-Experts forecasting pipeline submitted to the [2026 STAI-X Challenge](https://statsupai.org/STAIX2026/challenge.html), hosted by the Harvard Departments of Statistics and Biostatistics. The objective was to predict `rate_per_10000_ed_visits`, the suspected nonfatal overdose emergency department (ED) visit rate per 10,000 total ED visits, for held-out validation rows across 6 time periods × 51 jurisdictions × 3 drug categories. The dataset consisted of tabular, text, and image data from a real public health dataset. 
+My contribution is the XGBoost tree expert in `experts/eddy/`, which produces `expert_eddy.csv` for the final ensemble.
 
-The evaluation metric was block-averaged MAE, averaged across `all_drugs`, `all_opioids`, and `all_stimulants`.
-
-This fork contains the full team submission pipeline. My personal contribution is the XGBoost tree expert in `experts/eddy/src`, which produces `expert_eddy.csv` for the final ensemble prediction.
-
-## Full pipeline context
-
-| Expert | Approach | 
-|---|---|
-| Jasmine | Healthcare-informed LightGBM |
-| Lenny | Multimodal transformer |
-| William | Classical statistics + temporal models |
-| **Eddy** | **Tuned XGBoost** |
-
-The final submission notebook `SEAStheMoment_STAIX26_submission.ipynb` performs the following:
-- Runs four isolated expert pipelines under `experts/`
-- Loads predictions from each expert into separate csvs
-- Combines expert prediction with inverse-MAE weighting by drug category
-
-## My files
+## How it works
 
 ```text
-experts/eddy/
-├── run_expert.py              # Subprocess-safe expert entrypoint
-└── src/
-    ├── data_loader.py         # Train/val/sample loading + PNG sidecars
-    ├── features.py            # Multimodal feature engineering pipeline
-    ├── predict.py             # End-to-end train → predict → CSV
-    ├── config.py              # Tuned XGBoost hyperparameters
-    └── tuning.py              # Time-grouped cross-validation for hyperparameter tuning
+data/ ──► Jasmine  (healthcare LightGBM)         ─┐
+      ├─► Lenny    (multimodal transformer)       ├─► inverse-MAE weighting ──► submission.csv
+      ├─► William  (statistics + temporal models) │   (per drug category)
+      └─► Eddy     (tuned XGBoost)               ─┘
 ```
 
-## XGBoost expert description
-Model:
-- One XGBoost regression model for each prediction target category
-- Objective: Mean out-of-fold MAE, averaged across 3 target categories
+## Layout
 
-Feature engineering:
-- Tabular: Region, period date ordering, weather interaction, and Google Trends aggregates
-- Text: Compact regex count features from Department of Health release text for drug, opioid, stimulant, and statistical mentions
-- Image: MAT-density PNGs summarized into intensity statistics and hotspot counts after border/background cleanup
-- Temporal: State-level 3- and 12-period rolling mean/std features
-
-Training and tuning:
-- 3 category-specific regression models, tuned separately for category-dependent prediction
-- 4-fold time-grouped cross-validation to reduce temporal leakage, facilitating generalization to future forecasting
-
+```text
+SEAStheMoment_STAIX26_submission.ipynb   # Runs all experts and blends them
+data/                                    # Challenge data
+experts/
+├── eddy/
+│   ├── run_expert.py                    # Expert entrypoint
+│   └── src/
+│       ├── data_loader.py               # Train/val/sample loading + PNG sidecars
+│       ├── features.py                  # Multimodal feature engineering
+│       ├── predict.py                   # Train → predict → CSV
+│       ├── config.py                    # Tuned XGBoost hyperparameters
+│       └── tuning.py                    # Time-grouped CV for tuning
+├── jasmine/                             # Healthcare LightGBM expert
+├── lenny/                               # Multimodal transformer expert
+└── william/                             # Classical statistics expert
+```
 
 ## Quick start
 
-Run the full MoE pipeline from the repo root:
+Requires Python 3.10+ (the transformer expert needs a GPU, the XGBoost expert runs on CPU).
+
+```bash
+git clone https://github.com/eddykang06/staix26_seasthemoment.git
+cd staix26_seasthemoment
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Run the full pipeline:
 
 ```bash
 jupyter lab SEAStheMoment_STAIX26_submission.ipynb
 ```
 
-Run only my XGBoost expert:
+## Training
+
+The XGBoost expert fits one regression model per drug category on these features:
+
+- **Tabular:** region, period ordering, weather interactions and Google Trends aggregates
+- **Text:** regex counts of drug, opioid, stimulant and statistical mentions in health department releases
+- **Image:** MAT-density PNGs summarized into intensity statistics and hotspot counts
+- **Temporal:** state-level 3- and 12-period rolling mean and std
 
 ```bash
 python experts/eddy/run_expert.py data expert_eddy.csv
 ```
 
-On Kaggle:
+On Kaggle, use `/kaggle/input/staix-challenge` as the data path.
 
-```bash
-python experts/eddy/run_expert.py /kaggle/input/staix-challenge expert_eddy.csv
-```
+## Eval
 
+Hyperparameters are tuned per category by minimizing mean out-of-fold MAE over 4 time-grouped folds, which limits temporal leakage and favors generalization to future periods. See `experts/eddy/src/tuning.py`.
